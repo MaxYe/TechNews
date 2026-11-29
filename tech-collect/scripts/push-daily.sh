@@ -15,7 +15,7 @@
 set -uo pipefail
 
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
-REMOTE="${GIT_REMOTE:-git@github.com:MaxYe/TechNews.git}"
+REMOTE="${GIT_REMOTE:-ssh://git@ssh.github.com:443/MaxYe/TechNews.git}"
 BRANCH="${GIT_BRANCH:-main}"
 DATE="${1:-$(date +%Y-%m-%d)}"
 GIT_ID_NAME="${GIT_ID_NAME:-MaxYe}"
