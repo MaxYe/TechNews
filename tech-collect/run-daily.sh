@@ -182,11 +182,22 @@ if [ "${OLDX:-0}" -gt 0 ]; then
   log "  🧹 已清理 ${OLDX} 个历史账号文件（避免复用陈旧数据）"
 fi
 if command -v mearl >/dev/null 2>&1; then
-  conn=$(mearl browser_list 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin).get('connectedCount',0))" 2>/dev/null || echo 0)
+  # mearl 版本间 schema 不同：旧版有 connectedCount，v3.4+ 改为 browsers[].status
+  conn=$(mearl browser_list 2>/dev/null | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(0); raise SystemExit
+if 'connectedCount' in d:
+    print(d['connectedCount'])
+else:
+    print(sum(1 for b in (d.get('browsers') or []) if b.get('status') == 'connected'))
+" 2>/dev/null || echo 0)
   if [ "${conn:-0}" -ge 1 ]; then
     bash "$SCRIPTS/x-collect.sh" 2>&1 | tail -25
   else
-    log "  ⚠️ mearl 未连接浏览器（connectedCount=$conn），跳过 X.com。请先登录 Chrome 并启用 Mearl 扩展"
+    log "  ⚠️ mearl 未连接浏览器（connected=${conn}），跳过 X.com。请先登录 Chrome 并启用 Mearl 扩展"
   fi
 else
   log "  ⚠️ 未安装 mearl CLI，跳过 X.com"
@@ -228,7 +239,7 @@ if [ "${ENABLE_LOCAL_LLM:-1}" = "1" ]; then
           sleep 1
         done
         curl -s --connect-timeout 2 http://localhost:11434/api/tags >/dev/null 2>&1 \
-          && log "  ✓ ollama 已就绪（PID $OLLAMA_STARTED_BY_US）" \
+          && log "  ✓ ollama 已就绪（PID ${OLLAMA_STARTED_BY_US}）" \
           || { log "  ⚠️ ollama 启动超时"; OLLAMA_STARTED_BY_US=""; }
       else
         log "  ⚠️ 未安装 ollama CLI，跳过"
@@ -262,7 +273,7 @@ if [ -n "$OLLAMA_STARTED_BY_US" ]; then
   kill "$OLLAMA_STARTED_BY_US" 2>/dev/null || true
   sleep 2
   kill -9 "$OLLAMA_STARTED_BY_US" 2>/dev/null || true
-  log "  ✓ ollama 已关闭（PID $OLLAMA_STARTED_BY_US）"
+  log "  ✓ ollama 已关闭（PID ${OLLAMA_STARTED_BY_US}）"
 fi
 
 # ---------- 汇总与下一步 ----------
