@@ -26,14 +26,22 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATE = sys.argv[1] if len(sys.argv) > 1 else datetime.now().strftime("%Y-%m-%d")
 
 
-def gh(args, timeout=60):
-    """执行 gh 命令，返回 (stdout, ok)"""
-    try:
-        r = subprocess.run(["gh"] + args, capture_output=True, text=True,
-                           timeout=timeout)
-        return r.stdout, r.returncode == 0
-    except Exception:
-        return "", False
+def gh(args, timeout=60, retries=3):
+    """执行 gh 命令，返回 (stdout, ok)。失败时重试（应对瞬时 API/网络抖动）"""
+    import time
+    last = ("", False)
+    for attempt in range(retries):
+        try:
+            r = subprocess.run(["gh"] + args, capture_output=True, text=True,
+                               timeout=timeout)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout, True
+            last = (r.stdout, False)
+        except Exception:
+            last = ("", False)
+        if attempt < retries - 1:
+            time.sleep(2 * (attempt + 1))  # 2s, 4s 退避
+    return last
 
 
 def gh_json(args, timeout=60, default=None):
@@ -87,18 +95,31 @@ def fetch_detail(full):
                    "{tag:.tag_name,name:.name,published:.published_at,url:.html_url}"],
                   default={})
 
-    # 最近提交
-    commits = gh_json(["api", f"repos/{full}/commits?per_page=100"], default=[])
+    # 最近提交（精确计数：GraphQL totalCount，避免 REST 分页 100 条上限）
     since = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    owner, _, name = full.partition("/")
+    gql = (
+        'query($owner:String!,$name:String!,$since:GitTimestamp!){'
+        'repository(owner:$owner,name:$name){defaultBranchRef{target{'
+        '... on Commit{history(since:$since){totalCount}}}}}}'
+    )
+    out, ok = gh(["api", "graphql", "-f", f"query={gql}",
+                  "-f", f"owner={owner}", "-f", f"name={name}",
+                  "-f", f"since={since}"])
     recent = 0
+    if ok and out.strip():
+        try:
+            recent = json.loads(out)["data"]["repository"]["defaultBranchRef"]["target"]["history"]["totalCount"]
+        except Exception:
+            recent = -1  # 查询失败，显式标记
+    else:
+        recent = -1
+
+    # 最近提交时间（REST 取 1 条即可）
     last_commit = ""
-    if isinstance(commits, list):
-        for c in commits:
-            dt = ((c.get("commit") or {}).get("committer") or {}).get("date") or ""
-            if not last_commit and dt:
-                last_commit = dt
-            if dt and dt >= since:
-                recent += 1
+    c1 = gh_json(["api", f"repos/{full}/commits?per_page=1"], default=[])
+    if isinstance(c1, list) and c1:
+        last_commit = (((c1[0].get("commit") or {}).get("committer") or {}).get("date") or "")
 
     # 语言构成
     langs = gh_json(["api", f"repos/{full}/languages"], default={})
